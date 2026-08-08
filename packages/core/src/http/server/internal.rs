@@ -1,8 +1,9 @@
+use crate::http::server::common::collect_to_json::SMALL_BODY_LIMIT;
 use crate::http::server::common::error::AppError;
 use crate::http::server::common::query::parse_query;
 use crate::http::server::common::response::{empty_body, BoxedBody};
 use crate::http::server::AppState;
-use http_body_util::BodyExt;
+use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use serde::Deserialize;
@@ -63,7 +64,14 @@ pub(crate) async fn show(
         ));
     }
 
-    let body = req.into_body().collect().await?.to_bytes();
+    let body = Limited::new(req.into_body(), SMALL_BODY_LIMIT)
+        .collect()
+        .await
+        .map_err(|err| {
+            tracing::warn!("Failed to read show request body: {err}");
+            AppError::BadRequest("Invalid body".to_string())
+        })?
+        .to_bytes();
     let payload = if body.is_empty() {
         ShowRequest::default()
     } else {
