@@ -1,5 +1,17 @@
 use crate::http::client::scoped_host;
+use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use std::borrow::Cow;
+
+/// Characters kept as-is in a query value; everything else is percent-encoded.
+///
+/// Session IDs and file tokens are chosen by the peer, so a value containing
+/// `&`, `#` or `?` would otherwise change the shape of the request built
+/// around it.
+const QUERY_VALUE_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
 
 pub struct TargetUrl<'a> {
     pub version: ApiVersion,
@@ -8,8 +20,7 @@ pub struct TargetUrl<'a> {
     pub port: u16,
     pub path: &'static str,
 
-    /// Query parameters as key-value pairs.
-    /// Note: It is expected that the caller will URL-encode the values if necessary.
+    /// Query parameters as key-value pairs. Values are percent-encoded.
     pub params: &'a [(&'static str, &'a str)],
 }
 
@@ -45,7 +56,7 @@ impl<'a> TargetUrl<'a> {
             let query = self
                 .params
                 .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
+                .map(|(k, v)| format!("{}={}", k, utf8_percent_encode(v, QUERY_VALUE_ENCODE_SET)))
                 .collect::<Vec<_>>()
                 .join("&");
             format!("{}?{}", base, query)
@@ -99,6 +110,30 @@ mod tests {
         assert_eq!(
             url,
             "https://fe80--1s3.scoped.localsend.internal:53317/api/localsend/v2/register"
+        );
+    }
+
+    /// A peer chooses the session ID and the file token it hands back, so
+    /// those values must not be able to add or cut parameters.
+    #[test]
+    fn test_query_values_are_encoded() {
+        let url = TargetUrl {
+            version: ApiVersion::V2,
+            protocol: "https",
+            host: "192.168.1.1".to_string(),
+            port: 53317,
+            path: "/upload",
+            params: &[
+                ("sessionId", "a&token=stolen#"),
+                ("fileId", "f 1"),
+                ("token", "t/o+k"),
+            ],
+        }
+        .to_string();
+        assert_eq!(
+            url,
+            "https://192.168.1.1:53317/api/localsend/v2/upload\
+             ?sessionId=a%26token%3Dstolen%23&fileId=f%201&token=t%2Fo%2Bk"
         );
     }
 
